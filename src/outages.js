@@ -137,6 +137,24 @@ function availableSegments(periods) {
   return out;
 }
 
+// A80/A77 (tuotantoyksiköt): yksikkö on litteinä tageina TimeSeriesin alla,
+// kuten A78:n päivämäärät. Kenttien nimet: Unavailability document UML model
+// v1.2 / entsoe-py. EI VIELÄ LIVE-TESTATTU (lisätty 30.11.2026).
+function productionUnit(ts) {
+  const k = 'production_RegisteredResource';
+  if (ts[`${k}.mRID`] == null && ts[`${k}.name`] == null) return null;
+  const nom = txt(ts[`${k}.pSRType.powerSystemResources.nominalP`]);
+  return {
+    mrid: txt(ts[`${k}.mRID`]),
+    name: txt(ts[`${k}.name`]),
+    location: txt(ts[`${k}.location.name`]),
+    psr_type: txt(ts[`${k}.pSRType.psrType`]),
+    unit_mrid: txt(ts[`${k}.pSRType.powerSystemResources.mRID`]),
+    unit_name: txt(ts[`${k}.pSRType.powerSystemResources.name`]),
+    nominal_mw: nom != null ? Number(nom) : null,
+  };
+}
+
 export function parseUnavailability(xml) {
   const parsed = parser.parse(xml);
   const doc = parsed.Unavailability_MarketDocument;
@@ -153,6 +171,8 @@ export function parseUnavailability(xml) {
     business_type: txt(ts.businessType),
     planned: txt(ts.businessType) === 'A53' ? true : txt(ts.businessType) === 'A54' ? false : null,
     in_domain: txt(ts['in_Domain.mRID']),
+    bidding_zone: txt(ts['biddingZone_Domain.mRID']),
+    production_unit: productionUnit(ts),
     out_domain: txt(ts['out_Domain.mRID']),
     start: dt(ts, 'start_DateAndOrTime'),
     end: dt(ts, 'end_DateAndOrTime'),
@@ -252,6 +272,60 @@ export async function handleTransmissionUnavailability(url, env, { eicFor, toEnt
       next_offset: res.files >= PAGE ? offset + PAGE : null,
       revisions: allRevisions ? 'all' : 'latest',
       note: 'available_mw = jaljelle jaava kapasiteetti keskeytyksen aikana. Suunta in_Domain/out_Domain ENTSO-E:n mukaan; tarkista kumpi suunta rajoittuu.',
+      outages,
+    },
+  };
+}
+
+// /generation-unavailability — tuotantoyksiköiden keskeytykset (A80,
+// artikla 15.1.A&B, yksiköt >= 100 MW). Sama ZIP-rakenne ja sivutus kuin A78.
+// available_mw = jäljelle jäävä teho keskeytyksen aikana; nominal_mw yksikön
+// nimellisteho. ENTSO-E rajaa yhden kyselyn enintään vuoteen.
+export async function handleGenerationUnavailability(url, env, { eicFor, toEntsoeTime, callRaw }) {
+  const bzn = url.searchParams.get('bzn');
+  const periodStart = url.searchParams.get('periodStart');
+  const periodEnd = url.searchParams.get('periodEnd');
+  const businessType = url.searchParams.get('businessType');
+  const docStatus = url.searchParams.get('docStatus');
+  const offset = Number(url.searchParams.get('offset') || 0);
+  const allRevisions = url.searchParams.get('revisions') === 'all';
+
+  if (!bzn || !periodStart || !periodEnd) {
+    return { status: 400, body: { error: 'Pakolliset: bzn, periodStart, periodEnd (ISO 8601). Esim. ?bzn=FI&periodStart=2025-10-01T00:00:00Z&periodEnd=2026-04-01T00:00:00Z' } };
+  }
+  const eic = eicFor(bzn);
+  if (!eic) return { status: 400, body: { error: `Tuntematon tarjousalue: ${bzn}` } };
+  if (businessType && !['A53', 'A54'].includes(businessType)) {
+    return { status: 400, body: { error: 'businessType: A53 (suunniteltu) tai A54 (suunnittelematon)' } };
+  }
+  if (!Number.isInteger(offset) || offset < 0 || offset % PAGE !== 0) {
+    return { status: 400, body: { error: `offset: ei-negatiivinen ${PAGE}:n monikerta` } };
+  }
+  const params = {
+    documentType: 'A80',
+    biddingZone_Domain: eic,
+    periodStart: toEntsoeTime(periodStart),
+    periodEnd: toEntsoeTime(periodEnd),
+  };
+  if (businessType) params.businessType = businessType;
+  if (docStatus) params.docStatus = docStatus;
+  if (offset) params.offset = String(offset);
+
+  const res = await fetchUnavailability(params, (p) => callRaw(p, env));
+  const outages = (allRevisions ? res.records : latestRevisions(res.records))
+    .sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  return {
+    status: 200,
+    body: {
+      source: 'ENTSO-E Transparency Platform',
+      documentType: 'A80 (Unavailability of generation units, 15.1.A&B)',
+      bzn: bzn.toUpperCase(),
+      requested: { biddingZone_Domain: eic, periodStart, periodEnd, businessType: businessType || 'A53+A54', docStatus: docStatus || 'oletus', offset },
+      files: res.files,
+      no_data: res.no_data || null,
+      next_offset: res.files >= PAGE ? offset + PAGE : null,
+      revisions: allRevisions ? 'all' : 'latest',
+      note: 'available_mw = jäljelle jäävä teho keskeytyksen aikana; nominal_mw = yksikön nimellisteho. Yksiköt >= 100 MW. EI VIELÄ LIVE-TESTATTU.',
       outages,
     },
   };

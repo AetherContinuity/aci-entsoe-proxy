@@ -41,7 +41,14 @@ pushataan (natiivi Git-integraatio, ei GitHub Actions -workflowta).
   (suunniteltu/suunnittelematon), `docStatus`, `offset` (200:n sivut,
   `next_offset` kertoo jatkon), `revisions=all` (oletus: vain uusin revisio).
   `available_mw` = jäljelle jäävä kapasiteetti. TTL 30 min. Testattu vain
-  synteettisellä aineistolla (`node test/outages.test.mjs`) · ei vielä live-testattu
+  synteettisellä aineistolla (`node test/outages.test.mjs`) · live-testattu 2026-11-30 (EE–LV 12/2025–2/2026: 16 keskeytystä)
+
+- `GET /generation-unavailability?bzn=FI&periodStart=2025-10-01T00:00:00Z&periodEnd=2026-04-01T00:00:00Z`
+  — tuotantoyksiköiden keskeytykset (documentType=A80, artikla 15.1.A&B,
+  yksiköt >= 100 MW). Sama ZIP-purku, sivutus (`offset`, `next_offset`) ja
+  revisiokäsittely kuin A78:ssa. Kentät: `production_unit` (nimi, `unit_name`,
+  `psr_type`, `nominal_mw`), `available[].available_mw` = jäljelle jäävä teho.
+  Lisätty 2026-11-30, testattu synteettisellä aineistolla · ei vielä live-testattu
 
 - `GET /balance` — vesivarantotase NO/SE/FI (A72). Viimeisin viikko,
   perusjakson 2015–(edellinen vuosi) saman kalenteriviikon mediaani ja
