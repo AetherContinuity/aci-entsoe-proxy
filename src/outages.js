@@ -139,7 +139,7 @@ function availableSegments(periods) {
 
 // A80/A77 (tuotantoyksiköt): yksikkö on litteinä tageina TimeSeriesin alla,
 // kuten A78:n päivämäärät. Kenttien nimet: Unavailability document UML model
-// v1.2 / entsoe-py. EI VIELÄ LIVE-TESTATTU (lisätty 30.11.2026).
+// v1.2 / entsoe-py. Live-testattu 30.11.2026 (FI: OL1–3, Vuosaari, Alholmens).
 function productionUnit(ts) {
   const k = 'production_RegisteredResource';
   if (ts[`${k}.mRID`] == null && ts[`${k}.name`] == null) return null;
@@ -205,7 +205,11 @@ const PAGE = 200;
 export async function fetchUnavailability(params, fetchImpl) {
   const r = await fetchImpl(params);
   const bytes = new Uint8Array(await r.arrayBuffer());
-  if (!r.ok) throw new Error(`ENTSO-E HTTP ${r.status}: ${new TextDecoder().decode(bytes.slice(0, 400))}`);
+  if (!r.ok) {
+    const t = new TextDecoder().decode(bytes);
+    const reason = /<text>([\s\S]*?)<\/text>/.exec(t);
+    throw new Error(`ENTSO-E HTTP ${r.status}: ${reason ? reason[1] : t.slice(0, 400)}`);
+  }
   if (!isZip(bytes)) {
     const text = new TextDecoder().decode(bytes);
     const parsed = parser.parse(text);
@@ -254,7 +258,9 @@ export async function handleTransmissionUnavailability(url, env, { eicFor, toEnt
   };
   if (businessType) params.businessType = businessType;
   if (docStatus) params.docStatus = docStatus;
-  if (offset) params.offset = String(offset);
+  // offset lähetetään aina: ilman sitä ENTSO-E hylkää (HTTP 400) kyselyn,
+  // jossa on yli 200 dokumenttia, eikä sivutus käynnisty (todettu PL A80, 30.11.2026).
+  params.offset = String(offset);
 
   const res = await fetchUnavailability(params, (p) => callRaw(p, env));
   const outages = (allRevisions ? res.records : latestRevisions(res.records))
@@ -309,7 +315,9 @@ export async function handleGenerationUnavailability(url, env, { eicFor, toEntso
   };
   if (businessType) params.businessType = businessType;
   if (docStatus) params.docStatus = docStatus;
-  if (offset) params.offset = String(offset);
+  // offset lähetetään aina: ilman sitä ENTSO-E hylkää (HTTP 400) kyselyn,
+  // jossa on yli 200 dokumenttia, eikä sivutus käynnisty (todettu PL A80, 30.11.2026).
+  params.offset = String(offset);
 
   const res = await fetchUnavailability(params, (p) => callRaw(p, env));
   const outages = (allRevisions ? res.records : latestRevisions(res.records))
@@ -325,7 +333,7 @@ export async function handleGenerationUnavailability(url, env, { eicFor, toEntso
       no_data: res.no_data || null,
       next_offset: res.files >= PAGE ? offset + PAGE : null,
       revisions: allRevisions ? 'all' : 'latest',
-      note: 'available_mw = jäljelle jäävä teho keskeytyksen aikana; nominal_mw = yksikön nimellisteho. Yksiköt >= 100 MW. EI VIELÄ LIVE-TESTATTU.',
+      note: 'available_mw = jäljelle jäävä teho keskeytyksen aikana; nominal_mw = yksikön nimellisteho. Yksiköt >= 100 MW. live-testattu 2026-11-30 (FI, EE, LV, LT, SE1, PL).',
       outages,
     },
   };

@@ -699,7 +699,7 @@ function statusResponse() {
       '/day-ahead-price': 'Day-ahead-spot-hinta EUR/MWh · ?bzn=FI&periodStart=...&periodEnd=... · KORVAA Fingridin oman rikkinaisen DS 336:n (Fingrid ei julkaise hintaa, ks. DA-003-tyokalun oma kommentti)',
       '/reservoir-filling': 'Vesivarantojen sisalto (A72, MWh) · ?bzn=NO&periodStart=...&periodEnd=... · live-testattu 2026-09-03 (FI, SE, NO)',
       '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30 (EE-LV, 16 keskeytystä)',
-      '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · lisätty 2026-11-30, EI VIELÄ live-testattu',
+      '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30',
       '/balance': 'Vesivarantotase NO/SE/FI: poikkeama saman viikon mediaanista TWh:na (perusjakso 2015–) + tuonnin lahde NO+SE · HEM:n ja WEM:n yhteinen lahde',
     },
     supported_bzn: Object.keys(EIC),
