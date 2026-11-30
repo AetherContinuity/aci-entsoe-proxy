@@ -48,7 +48,8 @@ pushataan (natiivi Git-integraatio, ei GitHub Actions -workflowta).
   yksiköt >= 100 MW). Sama ZIP-purku, sivutus (`offset`, `next_offset`) ja
   revisiokäsittely kuin A78:ssa. Kentät: `production_unit` (nimi, `unit_name`,
   `psr_type`, `nominal_mw`), `available[].available_mw` = jäljelle jäävä teho.
-  Lisätty 2026-11-30, testattu synteettisellä aineistolla · ei vielä live-testattu
+  Live-testattu 2026-11-30 (FI, EE, LV, LT, SE1, PL). `offset` lähetetään aina:
+  ilman sitä ENTSO-E hylkää yli 200 dokumentin kyselyn (HTTP 400)
 
 - `GET /balance` — vesivarantotase NO/SE/FI (A72). Viimeisin viikko,
   perusjakson 2015–(edellinen vuosi) saman kalenteriviikon mediaani ja
