@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleTransmissionUnavailability, unzip } from '../src/outages.js';
+import { handleTransmissionUnavailability, handleGenerationUnavailability, unzip } from '../src/outages.js';
 
 const doc = (mrid, rev, bt, pts) => `<?xml version="1.0" encoding="UTF-8"?>
 <Unavailability_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-6:outagedocument:3:0">
@@ -88,4 +88,55 @@ assert.equal(r.status, 400);
 r = await handleTransmissionUnavailability(new URL(url + '&offset=50'), {}, deps(''));
 assert.equal(r.status, 400);
 
-console.log('OK: 15 tarkistusta');
+// ── A80 tuotantoyksiköt ──
+const gen = `<?xml version="1.0" encoding="UTF-8"?>
+<Unavailability_MarketDocument xmlns="urn:iec62325.351:tc57wg16:451-6:outagedocument:3:0">
+  <mRID>OL3X</mRID><revisionNumber>6</revisionNumber><type>A80</type>
+  <createdDateTime>2026-11-28T13:51:53Z</createdDateTime>
+  <TimeSeries>
+    <mRID>1</mRID><businessType>A54</businessType>
+    <biddingZone_Domain.mRID codingScheme="A01">10YFI-1--------U</biddingZone_Domain.mRID>
+    <start_DateAndOrTime.date>2026-11-26</start_DateAndOrTime.date>
+    <start_DateAndOrTime.time>14:00:00Z</start_DateAndOrTime.time>
+    <end_DateAndOrTime.date>2026-12-07</end_DateAndOrTime.date>
+    <end_DateAndOrTime.time>01:00:00Z</end_DateAndOrTime.time>
+    <quantity_Measure_Unit.name>MAW</quantity_Measure_Unit.name>
+    <production_RegisteredResource.mRID codingScheme="A01">44W-OL3-X</production_RegisteredResource.mRID>
+    <production_RegisteredResource.name>Olkiluoto</production_RegisteredResource.name>
+    <production_RegisteredResource.location.name>Eurajoki</production_RegisteredResource.location.name>
+    <production_RegisteredResource.pSRType.psrType>B14</production_RegisteredResource.pSRType.psrType>
+    <production_RegisteredResource.pSRType.powerSystemResources.mRID codingScheme="A01">44W-OL3-U</production_RegisteredResource.pSRType.powerSystemResources.mRID>
+    <production_RegisteredResource.pSRType.powerSystemResources.name>Olkiluoto 3</production_RegisteredResource.pSRType.powerSystemResources.name>
+    <production_RegisteredResource.pSRType.powerSystemResources.nominalP unit="MAW">1600</production_RegisteredResource.pSRType.powerSystemResources.nominalP>
+    <Available_Period>
+      <timeInterval><start>2026-11-26T14:00Z</start><end>2026-12-07T01:00Z</end></timeInterval>
+      <resolution>PT60M</resolution>
+      <Point><position>1</position><quantity>0</quantity></Point>
+    </Available_Period>
+  </TimeSeries>
+  <Reason><code>B18</code><text>Failure</text></Reason>
+</Unavailability_MarketDocument>`;
+writeFileSync(join(dir, 'g.xml'), gen);
+execFileSync('zip', ['-q', 'gen.zip', 'g.xml'], { cwd: dir });
+const genZip = readFileSync(join(dir, 'gen.zip'));
+const gurl = new URL('https://x/generation-unavailability?bzn=FI&periodStart=2026-11-01T00:00:00Z&periodEnd=2026-12-16T00:00:00Z');
+const gdeps = deps(genZip);
+r = await handleGenerationUnavailability(gurl, {}, gdeps);
+assert.equal(r.status, 200);
+assert.equal(deps.last.documentType, 'A80');
+assert.equal(deps.last.biddingZone_Domain, '10YFI-1--------U');
+assert.equal(r.body.outages.length, 1);
+const ol3 = r.body.outages[0];
+assert.equal(ol3.planned, false);
+assert.equal(ol3.bidding_zone, '10YFI-1--------U');
+assert.equal(ol3.production_unit.unit_name, 'Olkiluoto 3');
+assert.equal(ol3.production_unit.nominal_mw, 1600);
+assert.equal(ol3.production_unit.psr_type, 'B14');
+assert.equal(ol3.available[0].available_mw, 0);
+assert.equal(ol3.start, '2026-11-26T14:00:00Z');
+r = await handleGenerationUnavailability(new URL('https://x/generation-unavailability?bzn=XX&periodStart=a&periodEnd=b'), {}, deps(''));
+assert.equal(r.status, 400);
+// A78-tietueissa tuotantoyksikköä ei ole
+assert.equal(abc.production_unit, null);
+
+console.log('OK: 15 + 12 tarkistusta');

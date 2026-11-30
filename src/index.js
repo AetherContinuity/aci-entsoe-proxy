@@ -23,7 +23,7 @@
 // testiin.
 
 import { XMLParser } from 'fast-xml-parser';
-import { handleTransmissionUnavailability } from './outages.js';
+import { handleTransmissionUnavailability, handleGenerationUnavailability } from './outages.js';
 
 const ENTSOE_BASE = 'https://web-api.tp.entsoe.eu/api';
 
@@ -682,6 +682,7 @@ function ttlForPath(path) {
     case '/balance':            return 21600; // 6h (36 ENTSO-E-kutsua, historia ei muutu)
     case '/installed-capacity': return 86400; // 24h
     case '/transmission-unavailability': return 1800; // 30 min (UMM-paivitykset)
+    case '/generation-unavailability': return 1800; // 30 min
     default: return null;
   }
 }
@@ -697,7 +698,8 @@ function statusResponse() {
       '/installed-capacity': 'Asennettu kapasiteetti tuotantotyypeittain, vuositaso · ?bzn=SE1&year=2026&psrType=B19',
       '/day-ahead-price': 'Day-ahead-spot-hinta EUR/MWh · ?bzn=FI&periodStart=...&periodEnd=... · KORVAA Fingridin oman rikkinaisen DS 336:n (Fingrid ei julkaise hintaa, ks. DA-003-tyokalun oma kommentti)',
       '/reservoir-filling': 'Vesivarantojen sisalto (A72, MWh) · ?bzn=NO&periodStart=...&periodEnd=... · live-testattu 2026-09-03 (FI, SE, NO)',
-      '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · EI VIELA live-testattu',
+      '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30 (EE-LV, 16 keskeytystä)',
+      '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · lisätty 2026-11-30, EI VIELÄ live-testattu',
       '/balance': 'Vesivarantotase NO/SE/FI: poikkeama saman viikon mediaanista TWh:na (perusjakso 2015–) + tuonnin lahde NO+SE · HEM:n ja WEM:n yhteinen lahde',
     },
     supported_bzn: Object.keys(EIC),
@@ -733,6 +735,9 @@ export default {
         res = await handleReservoirFilling(url, env);
       } else if (path === '/transmission-unavailability') {
         const r = await handleTransmissionUnavailability(url, env, { eicFor, toEntsoeTime, callRaw: callEntsoeRaw });
+        res = json(r.body, r.status);
+      } else if (path === '/generation-unavailability') {
+        const r = await handleGenerationUnavailability(url, env, { eicFor, toEntsoeTime, callRaw: callEntsoeRaw });
         res = json(r.body, r.status);
       } else if (path === '/balance') {
         res = await handleBalance(url, env);
