@@ -43,6 +43,11 @@ pushataan (natiivi Git-integraatio, ei GitHub Actions -workflowta).
   `available_mw` = jäljelle jäävä kapasiteetti. TTL 30 min. Testattu vain
   synteettisellä aineistolla (`node test/outages.test.mjs`) · live-testattu 2026-11-30 (EE–LV 12/2025–2/2026: 16 keskeytystä)
 
+- `GET /generation-by-type?bzn=FI&periodStart=...&periodEnd=...[&psrType=B01,B04]`
+  — toteutunut tuotanto kaikilla tuotantotyypeillä (A75/A16), ilman
+  /wind-generationin tuulisuodatusta. Kulutussarjat (outBiddingZone) merkitään
+  `direction: consumption`. Lisätty 2026-12-01.
+
 - `GET /generation-unavailability?bzn=FI&periodStart=2025-10-01T00:00:00Z&periodEnd=2026-04-01T00:00:00Z`
   — tuotantoyksiköiden keskeytykset (documentType=A80, artikla 15.1.A&B,
   yksiköt >= 100 MW). Sama ZIP-purku, sivutus (`offset`, `next_offset`) ja
