@@ -317,6 +317,55 @@ async function handleWindGeneration(url, env) {
   }
 }
 
+// ── /generation-by-type — Actual Generation per Type, kaikki tyypit (16.1.B&C) ──
+// Sama A75-kysely kuin /wind-generation, mutta ilman tuulisuodatusta.
+// Valinnainen psrType=B01,B04,... rajaa tyypit (pilkuin). Sarjat, joilla on
+// outBiddingZone_Domain, ovat kulutusta (esim. pumppuvoiman pumppaus) ja
+// merkitään direction='consumption'. Lisätty 2026-12-01.
+async function handleGenerationByType(url, env) {
+  const bzn = url.searchParams.get('bzn') || 'FI';
+  const periodStart = url.searchParams.get('periodStart');
+  const periodEnd = url.searchParams.get('periodEnd');
+  const want = (url.searchParams.get('psrType') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!periodStart || !periodEnd) {
+    return json({ error: 'periodStart ja periodEnd (ISO 8601) ovat pakollisia' }, 400);
+  }
+  try {
+    const inDomain = eicFor(bzn);
+    const parsed = await callEntsoe(
+      {
+        documentType: 'A75',
+        processType: 'A16',
+        in_Domain: inDomain,
+        periodStart: toEntsoeTime(periodStart),
+        periodEnd: toEntsoeTime(periodEnd),
+      },
+      env
+    );
+    const allSeries = extractTimeSeries(parsed.GL_MarketDocument);
+    const series = allSeries
+      .filter((s) => !want.length || want.includes(s.MktPSRType?.psrType))
+      .map((s) => ({
+        psrType: s.MktPSRType?.psrType,
+        direction: s['outBiddingZone_Domain.mRID'] != null ? 'consumption' : 'generation',
+        points: flattenPeriod(s.Period),
+      }));
+    return json({
+      source: 'ENTSO-E Transparency Platform',
+      documentType: 'A75 (Actual generation per type)',
+      processType: 'A16 (Realised)',
+      bzn,
+      in_Domain: inDomain,
+      psrType_filter: want.length ? want : 'all',
+      series,
+      raw_series_count: allSeries.length,
+      note: 'psrType-koodit: B01 biomassa, B02 ruskohiili, B04 maakaasu, B05 kivihiili, B06 öljy, B08 turve, B10-B12 vesi, B14 ydin, B15 muu uusiutuva, B16 aurinko, B17 jäte, B19/B18 tuuli, B20 muu, B25 varastointi.',
+    });
+  } catch (e) {
+    return json({ error: e.message, step: 'generation-by-type' }, 502);
+  }
+}
+
 // ── /cross-border-flow — Physical Flows (artikla 12.1.G) ──
 // documentType=A11. API palauttaa VAIN yhden suunnan per pyynto -
 // tama funktio tekee KAKSI pyyntoa (molemmat suunnat) ja palauttaa
@@ -676,6 +725,7 @@ async function handleBalance(url, env) {
 function ttlForPath(path) {
   switch (path) {
     case '/wind-generation':    return 3600;  // 1h
+    case '/generation-by-type': return 3600;  // 1h
     case '/cross-border-flow':  return 3600;  // 1h
     case '/day-ahead-price':    return 3600;  // 1h
     case '/reservoir-filling':  return 21600; // 6h
@@ -699,6 +749,7 @@ function statusResponse() {
       '/day-ahead-price': 'Day-ahead-spot-hinta EUR/MWh · ?bzn=FI&periodStart=...&periodEnd=... · KORVAA Fingridin oman rikkinaisen DS 336:n (Fingrid ei julkaise hintaa, ks. DA-003-tyokalun oma kommentti)',
       '/reservoir-filling': 'Vesivarantojen sisalto (A72, MWh) · ?bzn=NO&periodStart=...&periodEnd=... · live-testattu 2026-09-03 (FI, SE, NO)',
       '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30 (EE-LV, 16 keskeytystä)',
+      '/generation-by-type': 'Toteutunut tuotanto kaikilla tuotantotyypeillä (A75) · ?bzn=FI&periodStart=...&periodEnd=...[&psrType=B01,B04] · lisätty 2026-12-01',
       '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30',
       '/balance': 'Vesivarantotase NO/SE/FI: poikkeama saman viikon mediaanista TWh:na (perusjakso 2015–) + tuonnin lahde NO+SE · HEM:n ja WEM:n yhteinen lahde',
     },
@@ -725,6 +776,8 @@ export default {
         res = statusResponse();
       } else if (path === '/wind-generation') {
         res = await handleWindGeneration(url, env);
+      } else if (path === '/generation-by-type') {
+        res = await handleGenerationByType(url, env);
       } else if (path === '/cross-border-flow') {
         res = await handleCrossBorderFlow(url, env);
       } else if (path === '/installed-capacity') {
