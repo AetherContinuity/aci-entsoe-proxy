@@ -366,6 +366,100 @@ async function handleGenerationByType(url, env) {
   }
 }
 
+// ── Laitoskohtaiset reitit (lisätty 2026-12-02) ─────────────────────
+// A71 = asennettu kapasiteetti tuotantoyksiköittäin (artikla 14.1.B),
+// A73 = toteutunut tuotanto generaattoreittain (artikla 16.1.A).
+// Molemmat koskevat vain >= 100 MW:n yksiköitä (asetus 543/2013), joten
+// pienempi laitos puuttuu vastauksesta - puuttuminen EI tarkoita nollaa.
+// Kenttien nimet XML:ssa vaihtelevat (attribuutit -> '#text'), joten
+// arvot luetaan txt()-apufunktiolla.
+function txt(v) {
+  if (v == null) return null;
+  if (typeof v === 'object') return v['#text'] != null ? String(v['#text']) : null;
+  return String(v);
+}
+
+function unitInfo(s) {
+  const psr = s.MktPSRType || {};
+  const res = psr.PowerSystemResources || {};
+  const one = Array.isArray(res) ? res[0] : res;
+  return {
+    resource_mrid: txt(s['registeredResource.mRID']),
+    resource_name: txt(s['registeredResource.name']) || null,
+    psrType: txt(psr.psrType),
+    unit_mrid: txt(one?.mRID),
+    unit_name: txt(one?.name),
+    nominal_mw: one?.nominalP != null ? Number(txt(one.nominalP)) : null,
+    voltage_kv: txt(s['voltage_PowerSystemResources.highVoltageLimit']),
+  };
+}
+
+// /installed-capacity-per-unit?bzn=FI&year=2026[&name=haapa]
+async function handleInstalledCapacityPerUnit(url, env) {
+  const bzn = url.searchParams.get('bzn') || 'FI';
+  const year = Number(url.searchParams.get('year') || new Date().getUTCFullYear());
+  const needle = (url.searchParams.get('name') || '').toLowerCase();
+  try {
+    const inDomain = eicFor(bzn);
+    const parsed = await callEntsoe({
+      documentType: 'A71', processType: 'A33', in_Domain: inDomain,
+      periodStart: `${year}01010000`, periodEnd: `${year}12312300`,
+    }, env);
+    const doc = parsed.GL_MarketDocument || parsed.Publication_MarketDocument;
+    const all = extractTimeSeries(doc).map((s) => {
+      const pts = flattenPeriod(s.Period);
+      return { ...unitInfo(s), installed_mw: pts.length ? pts[pts.length - 1].quantity : null };
+    });
+    const units = all.filter((u) => !needle ||
+      `${u.resource_name} ${u.unit_name} ${u.resource_mrid}`.toLowerCase().includes(needle));
+    return json({
+      source: 'ENTSO-E Transparency Platform',
+      documentType: 'A71 (Installed generation capacity per unit, 14.1.B)',
+      bzn, year, n_total: all.length, n: units.length, units,
+      caveat: 'Vain >= 100 MW:n tuotantoyksiköt. Pienempi laitos ei ole mukana — puuttuminen ei ole nolla.',
+    });
+  } catch (e) {
+    return json({ error: e.message, step: 'installed-capacity-per-unit' }, 502);
+  }
+}
+
+// /generation-per-unit?bzn=FI&periodStart=...&periodEnd=...[&name=...][&unit=<EIC>]
+// ENTSO-E rajoittaa A73:n yhteen vuorokauteen pyyntöä kohden.
+async function handleGenerationPerUnit(url, env) {
+  const bzn = url.searchParams.get('bzn') || 'FI';
+  const periodStart = url.searchParams.get('periodStart');
+  const periodEnd = url.searchParams.get('periodEnd');
+  const needle = (url.searchParams.get('name') || '').toLowerCase();
+  const unit = url.searchParams.get('unit');
+  if (!periodStart || !periodEnd) {
+    return json({ error: 'periodStart ja periodEnd (ISO 8601) ovat pakollisia; enintään 1 vrk' }, 400);
+  }
+  if (Date.parse(periodEnd) - Date.parse(periodStart) > 86400000) {
+    return json({ error: 'A73: enintään 1 vrk per pyyntö (ENTSO-E:n raja)' }, 400);
+  }
+  try {
+    const params = {
+      documentType: 'A73', processType: 'A16', in_Domain: eicFor(bzn),
+      periodStart: toEntsoeTime(periodStart), periodEnd: toEntsoeTime(periodEnd),
+    };
+    if (unit) params.registeredResource = unit;
+    const parsed = await callEntsoe(params, env);
+    const doc = parsed.GL_MarketDocument || parsed.Publication_MarketDocument;
+    const all = extractTimeSeries(doc).map((s) => ({ ...unitInfo(s), points: flattenPeriod(s.Period) }));
+    const series = all.filter((u) => !needle ||
+      `${u.resource_name} ${u.unit_name} ${u.resource_mrid}`.toLowerCase().includes(needle));
+    return json({
+      source: 'ENTSO-E Transparency Platform',
+      documentType: 'A73 (Actual generation per generation unit, 16.1.A)',
+      processType: 'A16 (Realised)',
+      bzn, n_total: all.length, n: series.length, series,
+      caveat: 'Vain >= 100 MW:n generaattorit. Pienempi yksikkö ei ole mukana — puuttuminen ei ole nolla.',
+    });
+  } catch (e) {
+    return json({ error: e.message, step: 'generation-per-unit' }, 502);
+  }
+}
+
 // ── /cross-border-flow — Physical Flows (artikla 12.1.G) ──
 // documentType=A11. API palauttaa VAIN yhden suunnan per pyynto -
 // tama funktio tekee KAKSI pyyntoa (molemmat suunnat) ja palauttaa
@@ -731,6 +825,8 @@ function ttlForPath(path) {
     case '/reservoir-filling':  return 21600; // 6h
     case '/balance':            return 21600; // 6h (36 ENTSO-E-kutsua, historia ei muutu)
     case '/installed-capacity': return 86400; // 24h
+    case '/installed-capacity-per-unit': return 86400; // 24h
+    case '/generation-per-unit': return 3600; // 1h
     case '/transmission-unavailability': return 1800; // 30 min (UMM-paivitykset)
     case '/generation-unavailability': return 1800; // 30 min
     default: return null;
@@ -751,6 +847,8 @@ function statusResponse() {
       '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30 (EE-LV, 16 keskeytystä)',
       '/generation-by-type': 'Toteutunut tuotanto kaikilla tuotantotyypeillä (A75) · ?bzn=FI&periodStart=...&periodEnd=...[&psrType=B01,B04] · lisätty 2026-12-01',
       '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30',
+      '/installed-capacity-per-unit': 'Asennettu kapasiteetti yksiköittäin (A71, 14.1.B, >= 100 MW) · ?bzn=FI&year=2026[&name=haapa] · lisätty 2026-12-02',
+      '/generation-per-unit': 'Toteutunut tuotanto generaattoreittain (A73, 16.1.A, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=... (max 1 vrk)[&name=...][&unit=EIC] · lisätty 2026-12-02',
       '/balance': 'Vesivarantotase NO/SE/FI: poikkeama saman viikon mediaanista TWh:na (perusjakso 2015–) + tuonnin lahde NO+SE · HEM:n ja WEM:n yhteinen lahde',
     },
     supported_bzn: Object.keys(EIC),
@@ -792,6 +890,10 @@ export default {
       } else if (path === '/generation-unavailability') {
         const r = await handleGenerationUnavailability(url, env, { eicFor, toEntsoeTime, callRaw: callEntsoeRaw });
         res = json(r.body, r.status);
+      } else if (path === '/installed-capacity-per-unit') {
+        res = await handleInstalledCapacityPerUnit(url, env);
+      } else if (path === '/generation-per-unit') {
+        res = await handleGenerationPerUnit(url, env);
       } else if (path === '/balance') {
         res = await handleBalance(url, env);
       } else {
