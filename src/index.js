@@ -879,7 +879,7 @@ function ttlForPath(path) {
 function statusResponse() {
   return json({
     name: 'aci-entsoe-proxy',
-    version: '0.2.0',
+    version: VERSIO,
     status: 'Kolme reittia (wind-generation, cross-border-flow, installed-capacity) LIVE-TESTATTU ja toimivat 2026-07-24. day-ahead-price lisatty 2026-07-26, EI VIELA live-testattu.',
     routes: {
       '/wind-generation': 'Tuulivoiman toteutunut tuotanto per tarjousalue · ?bzn=SE1&periodStart=...&periodEnd=...',
@@ -903,14 +903,78 @@ function statusResponse() {
 // Workers Cache (wrangler.toml [cache] enabled = true), ei Cache API:a
 // (caches.default) — se ei toimi workers.dev-osoitteissa. Cache-Control-
 // otsikko riittää; Cloudflare hoitaa haun ja tallennuksen itse.
+// ── Käyttökäytäntö (ACI-Geno tieto/PROXYKAYTANTO.md), v0.3.0 15.12.2026 ──
+// 1) selaimen Origin rajattu (pyynnöt ilman Originia: työtila, Actions, sallitaan IP-rajan puitteissa)
+// 2) IP-raja READ_LIMIT 30 / 60 s  3) vain GET  4) aikaikkunan katto reiteittäin  5) /health
+// 6) virherungoissa ei pinoa. Ikkunakatot valittu kutsujien mukaan: aikasarjat kuukausi (Itämeri, Q-012,
+//    tuontivarmuus), katkot 3 kk (itameri_katkot.py), vesivarannot vuosi (A72 viikoittain).
+const VERSIO = '0.3.0';
+const ALLOWED_ORIGINS_DEFAULT = 'https://aethercontinuity.org,https://www.aethercontinuity.org,https://aethercontinuity.github.io';
+const IKKUNA_VRK = {
+  '/transmission-unavailability': 93,
+  '/generation-unavailability': 93,
+  '/reservoir-filling': 400,
+  '/generation-per-unit': 1, // reitti tarkistaa itse tarkemmin
+};
+const IKKUNA_OLETUS_VRK = 32;
+
+export function corsFor(request, env) {
+  const h = { 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' };
+  const origin = request.headers.get('Origin');
+  if (!origin) return h;
+  const sallitut = (env.ALLOWED_ORIGINS || ALLOWED_ORIGINS_DEFAULT).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!sallitut.includes(origin)) return null;
+  h['Access-Control-Allow-Origin'] = origin;
+  return h;
+}
+
+export function ikkunaVirhe(path, url) {
+  const a = url.searchParams.get('periodStart'), b = url.searchParams.get('periodEnd');
+  if (!a || !b) return null;
+  const ta = Date.parse(a), tb = Date.parse(b);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return 'periodStart/periodEnd: ISO 8601 -aika';
+  if (tb <= ta) return 'periodEnd ennen periodStartia';
+  const katto = IKKUNA_VRK[path] ?? IKKUNA_OLETUS_VRK;
+  if ((tb - ta) / 86400000 > katto) return `aikaikkuna yli ${katto} vrk; pilko haku`;
+  return null;
+}
+
+function kayttoon(res, cors) {
+  const h = new Headers(res.headers);
+  h.delete('Access-Control-Allow-Origin');
+  for (const [k, v] of Object.entries(cors)) h.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
 export default {
   async fetch(request, env) {
+    const cors = corsFor(request, env);
+    if (cors === null) return new Response(JSON.stringify({ error: 'origin not allowed' }), { status: 403, headers: { 'Content-Type': 'application/json', Vary: 'Origin' } });
+    if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+    if (request.method !== 'GET') return kayttoon(json({ error: 'vain GET' }, 405), cors);
+    const url = new URL(request.url);
+    if (url.pathname === '/health') {
+      return kayttoon(json({ name: 'aci-entsoe-proxy', version: VERSIO, rajoitin: !!env.READ_LIMIT,
+        ikkuna_vrk: { oletus: IKKUNA_OLETUS_VRK, ...IKKUNA_VRK } }), cors);
+    }
+    if (env.READ_LIMIT) {
+      const { success } = await env.READ_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'tuntematon' });
+      if (!success) {
+        const r = kayttoon(json({ error: 'liikaa pyyntöjä', retry_after_s: 60 }, 429), cors);
+        r.headers.set('Retry-After', '60');
+        return r;
+      }
+    }
+    const iv = ikkunaVirhe(url.pathname, url);
+    if (iv) return kayttoon(json({ error: iv }, 400), cors);
+    return kayttoon(await kasittele(request, env), cors);
+  },
+};
+
+async function kasittele(request, env) {
+  {
     const url = new URL(request.url);
     const path = url.pathname;
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: CORS });
-    }
 
     try {
       let res;
@@ -952,7 +1016,7 @@ export default {
       }
       return res;
     } catch (e) {
-      return json({ error: e.message, stack: e.stack }, 500);
+      return json({ error: e.message }, 500);
     }
-  },
-};
+  }
+}

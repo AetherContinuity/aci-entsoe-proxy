@@ -2,6 +2,21 @@ name = "aci-entsoe-proxy"
 main = "src/index.js"
 compatibility_date = "2024-01-01"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+# Varmistus: deploy ei poista hallintapaneelissa asetettuja muuttujia. Token on salaisuus (ENTSOE_SECURITY_TOKEN).
+keep_vars = true
 
 [cache]
 enabled = true
+
+[vars]
+ALLOWED_ORIGINS = "https://aethercontinuity.org,https://www.aethercontinuity.org,https://aethercontinuity.github.io"
+
+# IP-kohtainen raja (ACI-Geno tieto/PROXYKAYTANTO.md, sääntö 2): 30 / 60 s.
+[[ratelimits]]
+name = "READ_LIMIT"
+namespace_id = "2026121501"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
