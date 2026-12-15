@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test/outages.test.mjs"
+    "test": "node test/outages.test.mjs && node test/unit.test.mjs && node test/policy.test.mjs"
   },
   "dependencies": {
     "fast-xml-parser": "^4.5.0"
