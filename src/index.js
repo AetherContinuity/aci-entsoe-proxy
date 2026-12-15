@@ -366,6 +366,48 @@ async function handleGenerationByType(url, env) {
   }
 }
 
+// ── /load — Total Load (A65, 6.1.A toteutunut / 6.1.B vuorokausiennuste) ──
+// outBiddingZone_Domain = tarjousalue. processType A16 = toteutunut (oletus), A01 = day-ahead-ennuste.
+// Lisätty 2026-12-15 tuontivarmuuden seurantaa varten (SE1-tase, Baltian kulutus).
+async function handleLoad(url, env) {
+  const bzn = url.searchParams.get('bzn') || 'FI';
+  const periodStart = url.searchParams.get('periodStart');
+  const periodEnd = url.searchParams.get('periodEnd');
+  const processType = url.searchParams.get('processType') || 'A16';
+  if (!periodStart || !periodEnd) {
+    return json({ error: 'periodStart ja periodEnd (ISO 8601) ovat pakollisia' }, 400);
+  }
+  if (!['A16', 'A01'].includes(processType)) {
+    return json({ error: 'processType: A16 (toteutunut) tai A01 (day-ahead-ennuste)' }, 400);
+  }
+  try {
+    const domain = eicFor(bzn);
+    const parsed = await callEntsoe(
+      {
+        documentType: 'A65',
+        processType,
+        outBiddingZone_Domain: domain,
+        periodStart: toEntsoeTime(periodStart),
+        periodEnd: toEntsoeTime(periodEnd),
+      },
+      env
+    );
+    const allSeries = extractTimeSeries(parsed.GL_MarketDocument);
+    return json({
+      source: 'ENTSO-E Transparency Platform',
+      documentType: 'A65 (System total load)',
+      processType: processType === 'A16' ? 'A16 (Realised)' : 'A01 (Day ahead)',
+      bzn,
+      outBiddingZone_Domain: domain,
+      series: allSeries.map((s) => ({ points: flattenPeriod(s.Period) })),
+      raw_series_count: allSeries.length,
+      unit: 'MW',
+    });
+  } catch (e) {
+    return json({ error: e.message, step: 'load' }, 502);
+  }
+}
+
 // ── Laitoskohtaiset reitit (lisätty 2026-12-02) ─────────────────────
 // A71 = asennettu kapasiteetti tuotantoyksiköittäin (artikla 14.1.B),
 // A73 = toteutunut tuotanto generaattoreittain (artikla 16.1.A).
@@ -820,6 +862,7 @@ function ttlForPath(path) {
   switch (path) {
     case '/wind-generation':    return 3600;  // 1h
     case '/generation-by-type': return 3600;  // 1h
+    case '/load':               return 3600;  // 1h
     case '/cross-border-flow':  return 3600;  // 1h
     case '/day-ahead-price':    return 3600;  // 1h
     case '/reservoir-filling':  return 21600; // 6h
@@ -845,6 +888,7 @@ function statusResponse() {
       '/day-ahead-price': 'Day-ahead-spot-hinta EUR/MWh · ?bzn=FI&periodStart=...&periodEnd=... · KORVAA Fingridin oman rikkinaisen DS 336:n (Fingrid ei julkaise hintaa, ks. DA-003-tyokalun oma kommentti)',
       '/reservoir-filling': 'Vesivarantojen sisalto (A72, MWh) · ?bzn=NO&periodStart=...&periodEnd=... · live-testattu 2026-09-03 (FI, SE, NO)',
       '/transmission-unavailability': 'Siirtoverkon keskeytykset (A78, 10.1.A&B) rajalla · ?from=FI&to=SE3&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30 (EE-LV, 16 keskeytystä)',
+      '/load': 'Kokonaiskulutus (A65) tarjousalueittain, MW · ?bzn=SE1&periodStart=...&periodEnd=...[&processType=A16|A01] · lisätty 2026-12-15',
       '/generation-by-type': 'Toteutunut tuotanto kaikilla tuotantotyypeillä (A75) · ?bzn=FI&periodStart=...&periodEnd=...[&psrType=B01,B04] · lisätty 2026-12-01',
       '/generation-unavailability': 'Tuotantoyksiköiden keskeytykset (A80, 15.1.A&B, >= 100 MW) · ?bzn=FI&periodStart=...&periodEnd=...[&businessType=A53|A54][&offset=200][&revisions=all] · live-testattu 2026-11-30',
       '/installed-capacity-per-unit': 'Asennettu kapasiteetti yksiköittäin (A71, 14.1.B, >= 100 MW) · ?bzn=FI&year=2026[&name=haapa] · lisätty 2026-12-02',
@@ -876,6 +920,8 @@ export default {
         res = await handleWindGeneration(url, env);
       } else if (path === '/generation-by-type') {
         res = await handleGenerationByType(url, env);
+      } else if (path === '/load') {
+        res = await handleLoad(url, env);
       } else if (path === '/cross-border-flow') {
         res = await handleCrossBorderFlow(url, env);
       } else if (path === '/installed-capacity') {
