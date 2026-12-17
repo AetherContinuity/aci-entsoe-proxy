@@ -24,6 +24,7 @@
 
 import { XMLParser } from 'fast-xml-parser';
 import { handleTransmissionUnavailability, handleGenerationUnavailability } from './outages.js';
+import A72_HISTORY from '../data/a72-history.json' with { type: 'json' };
 
 const ENTSOE_BASE = 'https://web-api.tp.entsoe.eu/api';
 
@@ -777,6 +778,16 @@ function isoWeek(ms) {
   return `${y}-W${String(w).padStart(2, '0')}`;
 }
 
+// Tallennettu perusjakso: scripts/build_a72_history.py. Palauttaa null, jos
+// ikkuna ei ole kokonaan tiedoston kattamalla jaksolla.
+function historyPoints(bzn, startMs, endMs) {
+  const rows = A72_HISTORY.zones[bzn];
+  if (!rows || !rows.length) return null;
+  if (startMs < Date.parse(rows[0][0]) || endMs > Date.parse(rows[rows.length - 1][0])) return null;
+  return rows.map(([ts, twh]) => ({ ms: Date.parse(ts), twh }))
+    .filter((p) => p.ms >= startMs && p.ms < endMs);
+}
+
 async function zoneBalance(bzn, nowMs, env) {
   const cur = await a72Points(bzn, nowMs - 35 * DAY, nowMs, env);
   if (!cur.length) throw new Error(`${bzn}: ei havaintoja 35 vrk:n ajalta`);
@@ -787,7 +798,12 @@ async function zoneBalance(bzn, nowMs, env) {
   const hist = await Promise.all(years.map(async (y) => {
     const t = new Date(ref); t.setUTCFullYear(y);
     try {
-      const pts = await a72Points(bzn, t.getTime() - 8 * DAY, t.getTime() + 8 * DAY, env);
+      // Perusjakso ensisijaisesti repon tiedostosta (data/a72-history.json):
+      // ENTSO-E vastasi 17.12.2026 ~17 s/kutsu, ja 36 kutsua ylitti Cloudflaren
+      // 100 s rajan (524 ilman CORS-otsikkoa -> selaimessa NetworkError).
+      // Live-haku vain vuosille, joita tiedostossa ei ole.
+      const pts = historyPoints(bzn, t.getTime() - 8 * DAY, t.getTime() + 8 * DAY)
+        ?? await a72Points(bzn, t.getTime() - 8 * DAY, t.getTime() + 8 * DAY, env);
       const best = pts.reduce((b, p) => (!b || Math.abs(p.ms - t) < Math.abs(b.ms - t) ? p : b), null);
       return best && Math.abs(best.ms - t) <= 4 * DAY ? { year: y, twh: best.twh } : { year: y, twh: null };
     } catch (_) {
